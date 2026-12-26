@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <title>Park Master</title>
+  <style>
+    :* { box-sizing: border-box; }
+    :root { --ink:#172035; --cream:#fff8df; --yellow:#ffc928; --green:#35b66b; --blue:#4787d7; --red:#ef5a55; }
+    html,body { margin:0; width:100%; height:100%; overflow:hidden; font-family:"Trebuchet MS",Arial,sans-serif; background:#5cb8d1; }
+    canvas { display:block; width:100%; height:100%; touch-action:none; }
+    #hud { position:fixed; inset:14px 18px auto; display:flex; justify-content:space-between; align-items:flex-start; pointer-events:none; z-index:2; }
+    .panel { background:rgba(255,248,223,.94); border:3px solid var(--ink); border-radius:14px; box-shadow:0 5px 0 rgba(23,32,53,.16); color:var(--ink); }
+    #status { padding:9px 14px; font-weight:900; }
+    #status span { color:#d77828; }
+    #level { padding:9px 13px; font-size:20px; font-weight:900; }
+    #controls { position:fixed; inset:auto 16px 16px; display:flex; justify-content:space-between; align-items:flex-end; pointer-events:none; z-index:3; }
+    .dpad { display:grid; grid-template-columns:58px 58px 58px; grid-template-rows:58px 58px; gap:5px; pointer-events:auto; }
+    .pad { width:58px; height:58px; border:3px solid var(--ink); border-radius:15px; background:rgba(255,248,223,.94); box-shadow:0 5px 0 rgba(23,32,53,.25); color:var(--ink); font-size:24px; font-weight:900; touch-action:none; user-select:none; }
+    .pad:active,.pad.on { transform:translateY(4px); box-shadow:0 1px 0 rgba(23,32,53,.25); background:#ffd65a; }
+    #up { grid-column:2; } #left { grid-column:1; grid-row:2;} #down {grid-column:2;grid-row:2;} #right {grid-column:3;grid-row:2;}
+    .actions { display:flex; gap:8px; pointer-events:auto; }
+    .action { width:78px; height:78px; border-radius:50%; background:var(--red); color:white; font-size:15px; }
+    #brake { background:#4787d7; }
+    #message { position:fixed; left:50%; top:50%; transform:translate(-50%, -50%); min-width:min(420px,82vw); padding:22px 26px; text-align:center; z-index:5; }
+    #message h1 { margin:0 0 6px; font-size:32px; }
+    #message p { margin:8px 0 15px; }
+    #message button { border:3px solid var(--ink); border-radius:12px; background:var(--yellow); color:var(--ink); padding:10px 22px; font-weight:900; font-size:17px; box-shadow:0 4px 0 rgba(23,32,53,.18); cursor:pointer; }
+    .hidden { display:none !important; }
+    @media (pointer:fine) and (min-width:900px) { #controls { opacity:.72; } }
+    @media (max-width:600px) { #hud { inset:8px 8px auto; } #status { font-size:14px; } #level { font-size:16px; } #controls { inset:auto 8px 8px; } .dpad {grid-template-columns:50px 50px 50px;grid-template-rows:50px 50px}.pad{width:50px;height:50px}.action{width:64px;height:64px} }
+  </style>
+</head>
+<body>
+  <canvas id="game"></canvas>
+  <div id="hud"><div id="status" class="panel">Tiempo <span id="time">60</span>s · Trazos <span id="moves">0</span></div><div id="level" class="panel">NIVEL <span id="levelNo">1</span>/3</div></div>
+  <div id="controls">
+    <div class="dpad">
+      <button id="up" class="pad" aria-label="Acelerar">▲</button><button id="left" class="pad" aria-label="Girar izquierda">◀</button><button id="down" class="pad" aria-label="Reversa">▼</button><button id="right" class="pad" aria-label="Girar derecha">▶</button>
+    </div>
+    <div class="actions"><button id="brake" class="pad action" aria-label="Freno">FRENO</button></div>
+  </div>
+  <div id="message" class="panel"><h1 id="msgTitle">Park Master</h1><p id="msgText">Estaciona dentro del espacio verde sin chocar.</p><button id="msgButton">JUGAR</button></div>
+<script>
+const canvas=document.getElementById('game'), ctx=canvas.getContext('2d');
+let W=0,H=0,DPR=1,scale=1,world={w:900,h:600};
+function resize(){DPR=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;canvas.width=W*DPR;canvas.height=H*DPR;canvas.style.width=W+'px';canvas.style.height=H+'px';scale=Math.max(.58,Math.min(W/world.w,H/world.h));}
+addEventListener('resize',resize);resize();
+const levels=[
+ {time:55, spawn:{x:95,y:300,a:0}, spot:{x:610,y:300,w:150,h:82,a:0}, obstacles:[{x:370,y:210,w:45,h:260},{x:520,y:210,w:45,h:260}]},
+ {time:60, spawn:{x:105,y:120,a:Math.PI/2}, spot:{x:680,y:430,w:150,h:82,a:0}, obstacles:[{x:300,y:70,w:210,h:42},{x:520,y:220,w:42,h:210},{x:230,y:350,w:210,h:42}]},
+ {time:65, spawn:{x:110,y:480,a:-Math.PI/2}, spot:{x:700,y:150,w:82,h:150,a:Math.PI/2}, obstacles:[{x:260,y:120,w:42,h:220},{x:260,y:420,w:42,h:120},{x:430,y:260,w:220,h:42},{x:650,y:370,w:42,h:150}]}
+];
+let level=0,car,spot,obstacles,time=0,moves=0,started=false,won=false,keys={},last=0,parkTimer=0,shake=0;
+function reset(n=level){level=n;const l=levels[level];car={x:l.spawn.x,y:l.spawn.y,a:l.spawn.a,v:0,w:58,h:34};spot=l.spot;obstacles=l.obstacles;time=l.time;moves=0;won=false;parkTimer=0;shake=0;document.getElementById('levelNo').textContent=level+1;document.getElementById('moves').textContent='0';document.getElementById('time').textContent=time;}
+function rectsOverlap(ax,ay,aw,ah,bx,by,bw,bh){return ax-aw/2<bx+bw/2&&ax+aw/2>bx-bw/2&&ay-ah/2<by+bh/2&&ay+ah/2>by-bh/2}
+function transformRect(o,cx,cy){let dx=o.x-cx,dy=o.y-cy,ca=Math.cos(-o.a),sa=Math.sin(-o.a);return{x:cx+dx*ca-dy*sa,y:cy+dx*sa+dy*ca}}
+function carCorners(){let c=[];for(let sx of [-1,1])for(let sy of [-1,1]){let x=sx*car.w/2,y=sy*car.h/2;c.push({x:car.x+x*Math.cos(car.a)-y*Math.sin(car.a),y:car.y+x*Math.sin(car.a)+y*Math.cos(car.a)})}return c}
+function hit(){if(car.x<18||car.x>882||car.y<18||car.y>582)return true;for(let o of obstacles)if(carCorners().some(p=>rectsOverlap(p.x,p.y,2,2,o.x-o.w/2,o.y-o.h/2,o.w,o.h)))return true;return false}
+function parked(){let ca=spot.a||0,ad=Math.atan2(Math.sin(car.a-ca),Math.cos(car.a-ca));if(Math.abs(ad)>0.35)return false;let corners=carCorners();return corners.every(p=>rectsOverlap(p.x,p.y,1,1,spot.x-spot.w/2,spot.y-spot.h/2,spot.w,spot.h))}
+function show(title,text,button){document.getElementById('msgTitle').textContent=title;document.getElementById('msgText').textContent=text;document.getElementById('msgButton').textContent=button;document.getElementById('message').classList.remove('hidden')}
+function hide(){document.getElementById('message').classList.add('hidden')}
+reset(0);show('Park Master','Estaciona dentro del espacio verde sin chocar.','JUGAR');
+function update(dt){if(!started||won)return;if(keys.ArrowLeft||keys.KeyA)car.a-=2.1*dt*(car.v<0?-1:1)*Math.min(1,.35+Math.abs(car.v)/3);if(keys.ArrowRight||keys.KeyD)car.a+=2.1*dt*(car.v<0?-1:1)*Math.min(1,.35+Math.abs(car.v)/3);let throttle=keys.ArrowUp||keys.KeyW,reverse=keys.ArrowDown||keys.KeyS;if(throttle)car.v+=150*dt;if(reverse)car.v-=130*dt;if(keys.Space||keys.ShiftLeft||keys.ShiftRight){car.v*=Math.pow(.05,dt)}if(!throttle&&!reverse&&!keys.Space&&!keys.ShiftLeft&&!keys.ShiftRight)car.v*=Math.pow(.5,dt);car.v=Math.max(-95,Math.min(160,car.v));let nx=car.x+Math.cos(car.a)*car.v*dt,ny=car.y+Math.sin(car.a)*car.v*dt,old={x:car.x,y:car.y};car.x=nx;car.y=ny;if(hit()){car.x=old.x;car.y=old.y;car.v=-car.v*.15;shake=.12;moves++;document.getElementById('moves').textContent=moves}else if(Math.abs(car.v)>8&&(throttle||reverse)){}time-=dt;document.getElementById('time').textContent=Math.max(0,Math.ceil(time));if(time<=0){started=false;show('Tiempo agotado','Choque menos, hazlo mejor y vuelve a intentarlo.','REINTENTAR') }if(parked()&&Math.abs(car.v)<12){parkTimer+=dt;if(parkTimer>1.15){won=true;parkTimer=0;if(level<2){show('¡Espacio perfecto!','Buen estacionamiento. ¿Listo para el siguiente reto?','SIGUIENTE NIVEL')}else show('¡Campeón!','Completaste los 3 niveles.','VOLVER A JUGAR')}}else parkTimer=0;shake=Math.max(0,shake-dt)}
+function roundRect(x,y,w,h,r){ctx.beginPath();ctx.roundRect(x,y,w,h,r)}
+function draw(){ctx.setTransform(DPR,0,0,DPR,0,0);ctx.clearRect(0,0,W,H);ctx.fillStyle='#74b96a';ctx.fillRect(0,0,W,H);let ox=W/2-world.w*scale/2,oy=H/2-world.h*scale/2;ctx.translate(ox+(shake?((Math.random()-.5)*6):0),oy);ctx.scale(scale,scale);ctx.fillStyle='#78a99a';ctx.fillRect(0,0,world.w,world.h);ctx.fillStyle='#aeb7b2';ctx.fillRect(22,22,856,556);ctx.strokeStyle='#eef0dc';ctx.lineWidth=5;ctx.strokeRect(22,22,856,556);
+ ctx.fillStyle='rgba(255,255,255,.12)';for(let i=30;i<870;i+=75){ctx.fillRect(i,25,3,550)}
+ ctx.save();ctx.translate(spot.x,spot.y);ctx.rotate(spot.a||0);ctx.fillStyle='rgba(86,215,125,.58)';ctx.strokeStyle='#fff';ctx.lineWidth=5;roundRect(-spot.w/2,-spot.h/2,spot.w,spot.h,12);ctx.fill();ctx.stroke();ctx.fillStyle='#4dba70';ctx.globalAlpha=.8;ctx.font='900 22px Trebuchet MS';ctx.textAlign='center';ctx.fillText('P',0,8);ctx.restore();
+ ctx.fillStyle='#697a7d';for(let o of obstacles){roundRect(o.x-o.w/2,o.y-o.h/2,o.w,o.h,8);ctx.fill();ctx.fillStyle='#87979a';roundRect(o.x-o.w/2+5,o.y-o.h/2+5,o.w-10,o.h-10,5);ctx.fill();ctx.fillStyle='#697a7d'}
+ ctx.save();ctx.translate(car.x,car.y);ctx.rotate(car.a);ctx.fillStyle='rgba(23,32,53,.22)';ctx.beginPath();ctx.ellipse(2,5,35,20,0,0,Math.PI*2);ctx.fill();ctx.fillStyle='#ef5a55';roundRect(-car.w/2,-car.h/2,car.w,car.h,10);ctx.fill();ctx.fillStyle='#8ed0e5';roundRect(-17,-car.h/2+5,25,car.h-10,6);ctx.fill();ctx.fillStyle='#172035';ctx.fillRect(-19,-car.h/2-3,14,5);ctx.fillRect(10,-car.h/2-3,14,5);ctx.fillRect(-19,car.h/2-2,14,5);ctx.fillRect(10,car.h/2-2,14,5);ctx.fillStyle='#fff1a6';ctx.fillRect(car.w/2-5,-11,5,7);ctx.fillRect(car.w/2-5,4,5,7);ctx.restore();ctx.setTransform(DPR,0,0,DPR,0,0)}
+function loop(ts){let dt=Math.min(.033,(ts-last)/1000||0);last=ts;update(dt);draw();requestAnimationFrame(loop)}requestAnimationFrame(loop);
+addEventListener('keydown',e=>{keys[e.code]=true;if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'].includes(e.code))e.preventEvent?.();});addEventListener('keyup',e=>keys[e.code]=false);
+for(let [id,code] of [['up','ArrowUp'],['down','ArrowDown'],['left','ArrowLeft'],['right','ArrowRight'],['brake','Space']]){let b=document.getElementById(id);const on=e=>{e.preventDefault();keys[code]=true;b.classList.add('on')},off=e=>{e.preventDefault();keys[code]=false;b.classList.remove('on')};b.addEventListener('pointerdown',on);b.addEventListener('pointerup',off);b.addEventListener('pointercancel',off);b.addEventListener('pointerleave',off)}
+document.getElementById('msgButton').addEventListener('click',()=>{if(!started&&document.getElementById('msgTitle').textContent==='Park Master'||document.getElementById('msgTitle').textContent==='Tiempo agotado'||document.getElementById('msgTitle').textContent==='¡Campeón!'){if(document.getElementById('msgTitle').textContent==='¡Campeón!')reset(0);else reset(document.getElementById('msgTitle').textContent==='Tiempo agotado'?level:level);hide();started=true}else if(document.getElementById('msgTitle').textContent==='¡Espacio perfecto!'){reset(level+1);hide();started=true}});
+</script>
+</body>
+</html>
